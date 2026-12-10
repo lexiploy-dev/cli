@@ -107,8 +107,10 @@ jobs:
           export VERSION=${GITHUB_REF_NAME#v}
           for ARCH in amd64 arm64; do
             export ARCH
+            # nfpm does not expand variables in file paths, so substitute them first.
+            envsubst '${ARCH} ${VERSION}' < packaging/nfpm.yaml > "$RUNNER_TEMP/nfpm-$ARCH.yaml"
             for packager in deb rpm apk; do
-              "$RUNNER_TEMP/nfpm" package --config packaging/nfpm.yaml --packager $packager --target assets/
+              "$RUNNER_TEMP/nfpm" package --config "$RUNNER_TEMP/nfpm-$ARCH.yaml" --packager $packager --target assets/
             done
           done
           ls assets

@@ -1,5 +1,5 @@
 # Linux packages (.deb, .rpm, .apk) built by the release workflow with nfpm.
-# VERSION and ARCH come from the environment.
+# The release workflow substitutes ${VERSION} and ${ARCH} with envsubst.
 name: lexiploy
 arch: ${ARCH}
 platform: linux
