@@ -2,8 +2,10 @@ name: Install test
 
 # Installs the latest release the way users do, from lexiploy.com.
 on:
-  release:
-    types: [published]
+  # Releases are created with the workflow token, which does not start other workflows; follow the run instead.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   schedule:
     - cron: "41 6 * * 1"
   workflow_dispatch:
@@ -13,6 +15,7 @@ permissions:
 
 jobs:
   unix:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -23,6 +26,7 @@ jobs:
       - run: ~/.local/bin/lexiploy --version
 
   windows:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-latest
     steps:
       - shell: pwsh
@@ -31,3 +35,24 @@ jobs:
         run: |
           & "$env:LOCALAPPDATA\Programs\lexiploy\lexiploy.exe" --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  aur:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed base-devel git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and install lexiploy-bin from the latest release
+        run: |
+          tag=$(curl -fsSI https://github.com/lexiploy-dev/cli/releases/latest | sed -n 's|^location: .*/tag/\(v[0-9.]*\).*|\1|ip' | tr -d '\r')
+          curl -fsSL -o /tmp/SHA256SUMS "https://github.com/lexiploy-dev/cli/releases/download/$tag/SHA256SUMS"
+          sh scripts/aur.sh "${tag#v}" /tmp/SHA256SUMS /tmp/aur
+          useradd -m builder && cp -r /tmp/aur /home/builder/aur && chown -R builder /home/builder/aur
+          su builder -c "cd ~/aur && makepkg --noconfirm && makepkg --printsrcinfo > /tmp/srcinfo"
+          diff /tmp/srcinfo /home/builder/aur/.SRCINFO
+          pacman -U --noconfirm /home/builder/aur/*.pkg.tar.zst
+          lexiploy --version

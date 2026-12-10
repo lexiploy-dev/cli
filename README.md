@@ -9,7 +9,6 @@ One small native binary with no runtime dependencies. MIT licensed.
 
 | Where | Command |
 |---|---|
-| npm (any OS with Node.js) | `npm install -g lexiploy` or `npx lexiploy <command>` |
 | macOS, Linux | `curl -fsSL https://lexiploy.com/install.sh \| sh` |
 | Windows (PowerShell) | `irm https://lexiploy.com/install.ps1 \| iex` |
 | Homebrew | `brew install lexiploy-dev/tap/lexiploy` |
@@ -17,7 +16,10 @@ One small native binary with no runtime dependencies. MIT licensed.
 | Docker | `docker run --rm -v "$PWD:/work" -e LEXIPLOY_TOKEN ghcr.io/lexiploy-dev/cli push` |
 | GitHub Actions | `uses: lexiploy-dev/setup@v1` |
 | Debian, Ubuntu, Fedora, Alpine | `.deb`, `.rpm` and `.apk` files on the [releases page](https://github.com/lexiploy-dev/cli/releases) |
+| Python | wheels (`.whl`) on the [releases page](https://github.com/lexiploy-dev/cli/releases): `pip install <wheel URL>` |
 | From source | `cargo install --git https://github.com/lexiploy-dev/cli` |
+
+Coming soon: `npm install -g lexiploy`, `pip install lexiploy`, the AUR package `lexiploy-bin` and `winget install Lexiploy.CLI`.
 
 Every release lists SHA-256 checksums in `SHA256SUMS`; the install scripts verify them.
 
@@ -46,7 +48,37 @@ lexiploy pull                      # write locales/<locale>/<namespace>.json
 | `rollback --env <env>` | Returns an environment to its previous version. |
 | `types [--out src/i18n.d.ts]` | Writes a TypeScript union of all keys. |
 | `translate --locales de,uk [--missing] [--yes]` | Estimates AI translation credits; `--yes` runs it and writes drafts. |
+| `mcp` | Runs a Model Context Protocol server on stdio, so AI agents can use these commands as tools. |
 | `version` | Prints the version. |
+
+## AI agents (MCP)
+
+`lexiploy mcp` exposes the commands as MCP tools (`lexiploy_push`, `lexiploy_pull`, `lexiploy_validate`,
+`lexiploy_publish`, `lexiploy_promote`, `lexiploy_rollback`, `lexiploy_types`, `lexiploy_translate`, `lexiploy_init`).
+The tools work in the folder the server starts in, so start it from the project that holds `lexiploy.yml`.
+
+Claude Code:
+
+```sh
+claude mcp add lexiploy --env LEXIPLOY_TOKEN=your-token -- lexiploy mcp
+```
+
+Other clients (Cursor, VS Code, Claude Desktop and so on):
+
+```json
+{
+  "mcpServers": {
+    "lexiploy": {
+      "command": "lexiploy",
+      "args": ["mcp"],
+      "env": { "LEXIPLOY_TOKEN": "your-token" }
+    }
+  }
+}
+```
+
+The server is also listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
+`io.github.lexiploy-dev/cli`, running from the Docker image.
 
 ## Configuration
 

@@ -5,6 +5,7 @@ pub mod arrange;
 pub mod commands;
 pub mod config;
 pub mod formats;
+pub mod mcp;
 
 pub mod json {
     use serde_json::Value;

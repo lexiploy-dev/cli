@@ -1,6 +1,7 @@
 //! The commands: init, push, pull, validate, publish, promote, rollback, types, translate, version.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -14,6 +15,24 @@ use crate::json::pretty;
 
 const CONFIG_FILE: &str = "lexiploy.yml";
 
+/// Where command output goes: the terminal, or buffers when the MCP server runs a command.
+pub struct Io<'a> {
+    pub out: &'a mut dyn Write,
+    pub err: &'a mut dyn Write,
+}
+
+macro_rules! say {
+    ($io:expr, $($arg:tt)*) => {{
+        let _ = writeln!($io.out, $($arg)*);
+    }};
+}
+
+macro_rules! warn {
+    ($io:expr, $($arg:tt)*) => {{
+        let _ = writeln!($io.err, $($arg)*);
+    }};
+}
+
 pub const USAGE: &str = "Usage: lexiploy <command> [options]
 
 Commands:
@@ -26,6 +45,7 @@ Commands:
   rollback --env <env>
   types [--out src/i18n.d.ts]
   translate --locales de,uk [--missing] [--yes]
+  mcp                 (Model Context Protocol server on stdio, for AI agents)
   version
 
 Environment: LEXIPLOY_TOKEN (required), LEXIPLOY_API (default https://lexiploy.com/api/v1).
@@ -119,41 +139,56 @@ fn write_text(path: &Path, text: &str) -> Result<(), String> {
     fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Runs a command with output on the terminal.
 pub fn run(argv: &[String]) -> Result<(), String> {
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    run_with(
+        argv,
+        &mut Io {
+            out: &mut stdout,
+            err: &mut stderr,
+        },
+    )
+}
+
+/// Runs a command with output to the given writers.
+pub fn run_with(argv: &[String], io: &mut Io) -> Result<(), String> {
     let Some((command, rest)) = argv.split_first() else {
-        println!("{USAGE}");
+        say!(io, "{USAGE}");
         return Ok(());
     };
     let args = Args { items: rest };
     match command.as_str() {
         "--version" | "-V" | "version" => {
-            println!("{VERSION}");
+            say!(io, "{VERSION}");
             Ok(())
         }
         "--help" | "-h" | "help" => {
-            println!("{USAGE}");
+            say!(io, "{USAGE}");
             Ok(())
         }
-        "init" => init(&args),
+        "init" => init(io, &args),
+        "mcp" => crate::mcp::serve(),
         "push" | "pull" | "validate" | "publish" | "promote" | "rollback" | "types" | "translate" => {
             let config = read_config()?;
             let client = Client::from_env()?;
             match command.as_str() {
-                "push" => push(&config, &client, &args),
-                "pull" => pull(&config, &client, &args),
-                "validate" => validate(&config, &client),
-                "publish" => publish(&config, &client, &args),
-                "promote" => promote(&config, &client, &args),
-                "rollback" => rollback(&config, &client, &args),
-                "types" => types(&config, &client, &args),
-                _ => translate(&config, &client, &args),
+                "push" => push(io, &config, &client, &args),
+                "pull" => pull(io, &config, &client, &args),
+                "validate" => validate(io, &config, &client),
+                "publish" => publish(io, &config, &client, &args),
+                "promote" => promote(io, &config, &client, &args),
+                "rollback" => rollback(io, &config, &client, &args),
+                "types" => types(io, &config, &client, &args),
+                _ => translate(io, &config, &client, &args),
             }
         }
         other => Err(format!("Unknown command: {other}\n\n{USAGE}")),
     }
 }
 
-fn init(args: &Args) -> Result<(), String> {
+fn init(io: &mut Io, args: &Args) -> Result<(), String> {
     if Path::new(CONFIG_FILE).exists() {
         return Err(format!("{CONFIG_FILE} already exists"));
     }
@@ -171,11 +206,11 @@ fn init(args: &Args) -> Result<(), String> {
         Path::new(CONFIG_FILE),
         &config::render(&project, &source, &files, &locales),
     )?;
-    println!("Created {CONFIG_FILE}");
+    say!(io, "Created {CONFIG_FILE}");
     Ok(())
 }
 
-fn push(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+fn push(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let with_translations = args.flag("--with-translations");
     let prune = args.flag("--prune");
     if !config.files.contains("{locale}/") {
@@ -247,7 +282,7 @@ fn push(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
             if truthy(result.get("archived")) {
                 line.push_str(&format!(", archived {}", show(result.get("archived"))));
             }
-            println!("{line}");
+            say!(io, "{line}");
         }
     }
     Ok(())
@@ -271,7 +306,7 @@ fn split_name(name: &str) -> Option<(&str, &str)> {
     (safe_segment(locale) && safe_segment(namespace)).then_some((locale, namespace))
 }
 
-fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let env = args.value_or(
         "--env",
         if config.pull_env.is_empty() {
@@ -296,7 +331,7 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
             .ok_or("--out <folder> is required, for example --out app/src/main/res")?;
         for (name, document) in files {
             let Some((locale, namespace)) = split_name(name) else {
-                eprintln!("Skipped {name}: not a valid locale/namespace name");
+                warn!(io, "Skipped {name}: not a valid locale/namespace name");
                 continue;
             };
             if !wanted(locale) {
@@ -304,7 +339,7 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
             }
             let flat = document.as_object().unwrap_or(&empty);
             for path in write_format(&to, Path::new(&out), locale, namespace, flat, &config.source_locale)? {
-                println!("{}", path.display());
+                say!(io, "{}", path.display());
             }
         }
         return Ok(());
@@ -313,7 +348,7 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let mut held = 0;
     for (name, document) in files {
         let Some((locale, namespace)) = split_name(name) else {
-            eprintln!("Skipped {name}: not a valid locale/namespace name");
+            warn!(io, "Skipped {name}: not a valid locale/namespace name");
             continue;
         };
         if !wanted(locale) {
@@ -339,7 +374,8 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
             .unwrap_or_default();
         if !lost.is_empty() && !force {
             held += 1;
-            eprintln!(
+            warn!(
+                io,
                 "{}: skipped, {} keys exist locally but not in {env} (for example {}).",
                 path.display(),
                 lost.len(),
@@ -349,7 +385,7 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
         }
         let arranged = arrange_like(document, template.as_ref());
         write_text(&path, &format!("{}\n", pretty(&Value::Object(arranged))))?;
-        println!("{}", path.display());
+        say!(io, "{}", path.display());
     }
     if held > 0 {
         return Err(format!(
@@ -359,11 +395,12 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn validate(config: &Config, client: &Client) -> Result<(), String> {
+fn validate(io: &mut Io, config: &Config, client: &Client) -> Result<(), String> {
     let result = client.post(&format!("/projects/{}/validate", config.project), &json!({}), false)?;
     let text = |v: &Value, k: &str| show(v.get(k));
     for warning in result.get("warnings").and_then(Value::as_array).into_iter().flatten() {
-        eprintln!(
+        warn!(
+            io,
             "! {}:{} {}: {}",
             text(warning, "namespace"),
             text(warning, "key"),
@@ -372,9 +409,10 @@ fn validate(config: &Config, client: &Client) -> Result<(), String> {
         );
     }
     if !truthy(result.get("ok")) {
-        eprintln!("{}", text(&result, "message"));
+        warn!(io, "{}", text(&result, "message"));
         for issue in result.get("issues").and_then(Value::as_array).into_iter().flatten() {
-            eprintln!(
+            warn!(
+                io,
                 "- {} {}: {}",
                 text(issue, "key"),
                 text(issue, "locale"),
@@ -383,11 +421,11 @@ fn validate(config: &Config, client: &Client) -> Result<(), String> {
         }
         return Err(String::new());
     }
-    println!("No variable errors");
+    say!(io, "No variable errors");
     Ok(())
 }
 
-fn publish(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+fn publish(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let note = args.value("--note").filter(|n| !n.is_empty());
     let result = client.post(
         &format!("/projects/{}/versions", config.project),
@@ -398,7 +436,8 @@ fn publish(config: &Config, client: &Client, args: &Args) -> Result<(), String> 
         .get("environment")
         .filter(|e| truthy(Some(e)))
         .map(|e| show(Some(e)));
-    println!(
+    say!(
+        io,
         "v{} → {}",
         show(result.get("version")),
         environment.unwrap_or_else(|| "not deployed".into())
@@ -406,7 +445,7 @@ fn publish(config: &Config, client: &Client, args: &Args) -> Result<(), String> 
     Ok(())
 }
 
-fn promote(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+fn promote(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let env = args.value("--to").unwrap_or_default();
     let mut version = args.value("--version").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     if version == 0 {
@@ -436,11 +475,11 @@ fn promote(config: &Config, client: &Client, args: &Args) -> Result<(), String> 
         &json!({ "version": version }),
         true,
     )?;
-    println!("{env} → v{}", show(result.get("version")));
+    say!(io, "{env} → v{}", show(result.get("version")));
     Ok(())
 }
 
-fn rollback(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+fn rollback(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let env = args
         .value("--env")
         .filter(|e| !e.is_empty())
@@ -450,11 +489,11 @@ fn rollback(config: &Config, client: &Client, args: &Args) -> Result<(), String>
         &json!({}),
         true,
     )?;
-    println!("{env} → v{}", show(result.get("version")));
+    say!(io, "{env} → v{}", show(result.get("version")));
     Ok(())
 }
 
-fn types(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+fn types(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let out = args.value_or("--out", "src/i18n.d.ts");
     let mut names: Vec<String> = Vec::new();
     let mut cursor: Option<String> = None;
@@ -490,11 +529,11 @@ fn types(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
             .join(" | ")
     };
     write_text(Path::new(&out), &format!("export type TranslationKeys = {union};\n"))?;
-    println!("{out}");
+    say!(io, "{out}");
     Ok(())
 }
 
-fn translate(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+fn translate(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let locales = list(&args.value("--locales").unwrap_or_default());
     let scope = if args.flag("--missing") { "missing" } else { "stale" };
     if locales.is_empty() {
@@ -502,18 +541,20 @@ fn translate(config: &Config, client: &Client, args: &Args) -> Result<(), String
     }
     let body = json!({ "locales": locales, "scope": scope, "quality": "fast" });
     let estimate = client.post(&format!("/projects/{}/ai/estimate", config.project), &body, false)?;
-    println!(
+    say!(
+        io,
         "dry run: {} credits, {} keys",
         show(estimate.get("credits")),
         show(estimate.get("keys_total"))
     );
     if !args.flag("--yes") {
-        println!("Run again with --yes to spend the credits and write drafts.");
+        say!(io, "Run again with --yes to spend the credits and write drafts.");
         return Ok(());
     }
     let result = client.post(&format!("/projects/{}/ai/jobs", config.project), &body, true)?;
     let job = result.get("job").cloned().unwrap_or(Value::Null);
-    println!(
+    say!(
+        io,
         "{}: charged {}",
         show(job.get("status")),
         show(job.get("credits_charged"))

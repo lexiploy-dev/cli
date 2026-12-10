@@ -1,0 +1,41 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lexiploy-dev/cli",
+  "title": "Lexiploy",
+  "description": "Push, translate, publish and pull i18next translations with Lexiploy from your AI agent.",
+  "websiteUrl": "https://lexiploy.com",
+  "repository": {
+    "url": "https://github.com/lexiploy-dev/cli",
+    "source": "github"
+  },
+  "version": "0.0.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/lexiploy-dev/cli:v0.0.0",
+      "transport": { "type": "stdio" },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--mount",
+          "value": "type=bind,src={project_dir},dst=/work",
+          "variables": {
+            "project_dir": {
+              "description": "Absolute path of the project folder that holds lexiploy.yml",
+              "isRequired": true
+            }
+          }
+        }
+      ],
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
+      "environmentVariables": [
+        {
+          "name": "LEXIPLOY_TOKEN",
+          "description": "Lexiploy API token from the Integrations page of your project",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
