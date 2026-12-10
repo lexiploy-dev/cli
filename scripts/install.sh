@@ -35,9 +35,9 @@ curl -fsSL -o "$tmp/$asset" "$url"
 curl -fsSL -o "$tmp/$asset.sha256" "$url.sha256"
 expected="$(cut -d ' ' -f 1 < "$tmp/$asset.sha256")"
 if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "$tmp/$asset" | cut -d ' ' -f 1)"
+  actual="$(sha256sum < "$tmp/$asset" | cut -d ' ' -f 1)"
 else
-  actual="$(shasum -a 256 "$tmp/$asset" | cut -d ' ' -f 1)"
+  actual="$(shasum -a 256 < "$tmp/$asset" | cut -d ' ' -f 1)"
 fi
 if [ "$expected" != "$actual" ]; then
   echo "lexiploy: checksum mismatch for $asset" >&2
