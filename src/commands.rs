@@ -253,11 +253,22 @@ fn push(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// Splits "uk/common.json" into ("uk", "common").
-fn split_name(name: &str) -> (&str, &str) {
-    let (locale, file) = name.split_once('/').unwrap_or((name, ""));
-    let file = file.split('/').next().unwrap_or(file);
-    (locale, file.strip_suffix(".json").unwrap_or(file))
+/// A locale or namespace that is safe to use as one path segment: letters, digits, `-`, `_`, `.`, not `.`/`..`.
+fn safe_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Splits "uk/common.json" into ("uk", "common"). Names from the server that could leave the
+/// target folder (`..`, separators, drive letters) are rejected.
+fn split_name(name: &str) -> Option<(&str, &str)> {
+    let (locale, file) = name.split_once('/')?;
+    let namespace = file.strip_suffix(".json").unwrap_or(file);
+    (safe_segment(locale) && safe_segment(namespace)).then_some((locale, namespace))
 }
 
 fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
@@ -284,7 +295,10 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
             .value("--out")
             .ok_or("--out <folder> is required, for example --out app/src/main/res")?;
         for (name, document) in files {
-            let (locale, namespace) = split_name(name);
+            let Some((locale, namespace)) = split_name(name) else {
+                eprintln!("Skipped {name}: not a valid locale/namespace name");
+                continue;
+            };
             if !wanted(locale) {
                 continue;
             }
@@ -298,7 +312,10 @@ fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
 
     let mut held = 0;
     for (name, document) in files {
-        let (locale, namespace) = split_name(name);
+        let Some((locale, namespace)) = split_name(name) else {
+            eprintln!("Skipped {name}: not a valid locale/namespace name");
+            continue;
+        };
         if !wanted(locale) {
             continue;
         }
@@ -510,7 +527,19 @@ mod tests {
 
     #[test]
     fn helpers() {
-        assert_eq!(split_name("pt-BR/common.json"), ("pt-BR", "common"));
+        assert_eq!(split_name("pt-BR/common.json"), Some(("pt-BR", "common")));
+        assert_eq!(split_name("en/app.v2.json"), Some(("en", "app.v2")));
+        for bad in [
+            "../x.json",
+            "en/../../etc.json",
+            "en/a/b.json",
+            "..\\x/a.json",
+            "C:/a.json",
+            "en/.json",
+            "en",
+        ] {
+            assert_eq!(split_name(bad), None, "{bad}");
+        }
         assert_eq!(
             file_path("locales/{locale}/{namespace}.json", "uk", "menu"),
             "locales/uk/menu.json"

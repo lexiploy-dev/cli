@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag vX.Y.Z (equal to the version in Cargo.toml) to build and publish everything:
-# GitHub Release with binaries, checksums and Linux packages; npm; Docker image; Homebrew and Scoop.
+# GitHub Release with binaries, checksums and Linux packages; npm; Docker image.
+# lexiploy-dev/homebrew-tap and lexiploy-dev/scoop-bucket pick up the new release on their own every hour.
 on:
   push:
     tags: ["v*"]
@@ -203,39 +204,3 @@ jobs:
             org.opencontainers.image.description=Lexiploy CLI
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.version=${{ github.ref_name }}
-
-  package-managers:
-    name: Homebrew and Scoop
-    needs: release
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-assets
-          path: release
-      # Each deploy key can write to one repository only.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: lexiploy-dev/homebrew-tap
-          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-          path: homebrew-tap
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: lexiploy-dev/scoop-bucket
-          ssh-key: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
-          path: scoop-bucket
-      - name: Update and push
-        run: |
-          version=${GITHUB_REF_NAME#v}
-          mkdir -p homebrew-tap/Formula scoop-bucket/bucket
-          sh scripts/package-managers.sh "$version" release/assets/SHA256SUMS homebrew-tap/Formula/lexiploy.rb scoop-bucket/bucket/lexiploy.json
-          for repo in homebrew-tap scoop-bucket; do
-            git -C $repo config user.name "github-actions[bot]"
-            git -C $repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git -C $repo add -A
-            git -C $repo diff --cached --quiet || git -C $repo commit -m "lexiploy $version"
-            git -C $repo push
-          done

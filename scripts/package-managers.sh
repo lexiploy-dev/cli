@@ -1,5 +1,6 @@
 #!/bin/sh
 # Writes the Homebrew formula and the Scoop manifest for a release from its SHA256SUMS file.
+# Run by the hourly update workflows of lexiploy-dev/homebrew-tap and lexiploy-dev/scoop-bucket.
 #   scripts/package-managers.sh <version> <SHA256SUMS> <formula out> <scoop manifest out>
 set -eu
 version="$1"; sums="$2"; formula="$3"; scoop="$4"

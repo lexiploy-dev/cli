@@ -75,7 +75,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 Releases: bump `version` in `Cargo.toml`, commit, tag `vX.Y.Z` and push the tag. The release workflow builds
-the binaries, Linux packages, the npm package and the Docker image, and updates Homebrew and Scoop.
+the binaries, Linux packages, the npm package and the Docker image; Homebrew and Scoop update within an hour.
 
 ## License
 

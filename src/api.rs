@@ -56,7 +56,10 @@ impl Client {
     pub fn from_env() -> Result<Client, String> {
         let token = std::env::var("LEXIPLOY_TOKEN").unwrap_or_default();
         if token.is_empty() {
-            return Err("Set LEXIPLOY_TOKEN (create one on the Integrations page of your project at https://lexiploy.com)".into());
+            return Err(
+                "Set LEXIPLOY_TOKEN (create one on the Integrations page of your project at https://lexiploy.com)"
+                    .into(),
+            );
         }
         let base = std::env::var("LEXIPLOY_API").ok().filter(|s| !s.is_empty());
         let base = base.unwrap_or_else(|| "https://lexiploy.com/api/v1".into());
