@@ -32,6 +32,16 @@ fn is_key(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A name that is safe as one URL path segment: letters, digits, `-`, `_`, `.`, but not `.` or `..`.
+pub fn is_slug(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 pub fn parse(text: &str) -> Result<Config, String> {
     let mut config = Config::default();
     let mut in_pull = false;
@@ -90,6 +100,12 @@ pub fn parse(text: &str) -> Result<Config, String> {
     if config.project.is_empty() {
         return Err("lexiploy.yml has no project".into());
     }
+    if !is_slug(&config.project) {
+        return Err(format!(
+            "project in lexiploy.yml must be a slug (letters, digits, -, _, .): {}",
+            config.project
+        ));
+    }
     Ok(config)
 }
 
@@ -123,6 +139,8 @@ mod tests {
     #[test]
     fn requires_project_and_round_trips_init() {
         assert!(parse("format: i18next\n").is_err());
+        assert!(parse("project: ../admin\n").is_err());
+        assert!(parse("project: a/b\n").is_err());
         let text = render(
             "shop",
             "en",

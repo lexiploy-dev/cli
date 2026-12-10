@@ -196,11 +196,24 @@ fn init(io: &mut Io, args: &Args) -> Result<(), String> {
         .value("--project")
         .filter(|p| !p.is_empty())
         .ok_or("--project <slug> is required, for example: lexiploy init --project shop --source en --locales en,uk")?;
+    if !config::is_slug(&project) {
+        return Err(format!(
+            "--project must be a slug (letters, digits, -, _, .): {project}"
+        ));
+    }
     let source = args.value_or("--source", "en");
     let files = args.value_or("--files", "locales/{locale}/{namespace}.json");
     let mut locales = list(&args.value_or("--locales", &source));
     if !locales.contains(&source) {
         locales.insert(0, source.clone());
+    }
+    // Each value becomes one line of lexiploy.yml; a line break would add keys of its own.
+    if [&source, &files]
+        .into_iter()
+        .chain(locales.iter())
+        .any(|v| v.contains(['\n', '\r']))
+    {
+        return Err("Values for lexiploy.yml must not contain line breaks".into());
     }
     write_text(
         Path::new(CONFIG_FILE),
@@ -288,14 +301,8 @@ fn push(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
     Ok(())
 }
 
-/// A locale or namespace that is safe to use as one path segment: letters, digits, `-`, `_`, `.`, not `.`/`..`.
 fn safe_segment(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    config::is_slug(value)
 }
 
 /// Splits "uk/common.json" into ("uk", "common"). Names from the server that could leave the
@@ -470,6 +477,9 @@ fn promote(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result
     if env.is_empty() || version == 0 {
         return Err("--to and --version <n> (or --from <environment>) are required".into());
     }
+    if !safe_segment(&env) {
+        return Err(format!("Invalid environment name: {env}"));
+    }
     let result = client.post(
         &format!("/projects/{}/environments/{env}/promote", config.project),
         &json!({ "version": version }),
@@ -484,6 +494,9 @@ fn rollback(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Resul
         .value("--env")
         .filter(|e| !e.is_empty())
         .ok_or("--env is required")?;
+    if !safe_segment(&env) {
+        return Err(format!("Invalid environment name: {env}"));
+    }
     let result = client.post(
         &format!("/projects/{}/environments/{env}/rollback", config.project),
         &json!({}),
@@ -586,6 +599,7 @@ mod tests {
             "locales/uk/menu.json"
         );
         assert_eq!(encode("pre prod/é"), "pre%20prod%2F%C3%A9");
+        assert!(!safe_segment("../projects") && !safe_segment("prod/x") && safe_segment("pre-prod"));
         let items = vec!["--note".to_string(), "--yes".to_string()];
         let args = Args { items: &items };
         assert_eq!(args.value("--note"), None);
