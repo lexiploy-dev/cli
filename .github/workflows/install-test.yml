@@ -1,0 +1,33 @@
+name: Install test
+
+# Installs the latest release the way users do, from lexiploy.com.
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: curl -fsSL https://lexiploy.com/install.sh | sh
+      - run: ~/.local/bin/lexiploy --version
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: irm https://lexiploy.com/install.ps1 | iex
+      - shell: pwsh
+        run: |
+          & "$env:LOCALAPPDATA\Programs\lexiploy\lexiploy.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
