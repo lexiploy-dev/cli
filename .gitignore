@@ -1,0 +1,6 @@
+/target
+/dist
+/npm/lexiploy/vendor
+/npm/lexiploy/LICENSE
+/npm/lexiploy/README.md
+*.tgz

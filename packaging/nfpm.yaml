@@ -1,0 +1,19 @@
+# Linux packages (.deb, .rpm, .apk) built by the release workflow with nfpm.
+# VERSION and ARCH come from the environment.
+name: lexiploy
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: devel
+maintainer: Lexiploy <support@lexiploy.com>
+description: Lexiploy CLI - push, publish and pull i18next translations
+vendor: Lexiploy
+homepage: https://lexiploy.com
+license: MIT
+contents:
+  - src: ./dist/linux-${ARCH}/lexiploy
+    dst: /usr/bin/lexiploy
+    file_info:
+      mode: 0755
+  - src: ./LICENSE
+    dst: /usr/share/doc/lexiploy/LICENSE

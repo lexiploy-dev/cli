@@ -1,0 +1,524 @@
+//! The commands: init, push, pull, validate, publish, promote, rollback, types, translate, version.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use crate::VERSION;
+use crate::api::Client;
+use crate::arrange::{arrange_like, flatten_paths};
+use crate::config::{self, Config};
+use crate::formats::{FORMATS, write_format};
+use crate::json::pretty;
+
+const CONFIG_FILE: &str = "lexiploy.yml";
+
+pub const USAGE: &str = "Usage: lexiploy <command> [options]
+
+Commands:
+  init --project <slug> [--source en] [--locales en,uk] [--files <pattern>]
+  push [--with-translations] [--prune]
+  pull [--env production] [--force] [--to android|ios|arb|po --out <dir>]
+  validate
+  publish [--note <text>]
+  promote --to <env> (--version <n> | --from <env>)
+  rollback --env <env>
+  types [--out src/i18n.d.ts]
+  translate --locales de,uk [--missing] [--yes]
+  version
+
+Environment: LEXIPLOY_TOKEN (required), LEXIPLOY_API (default https://lexiploy.com/api/v1).
+Guide: https://lexiploy.com/integrate.md";
+
+struct Args<'a> {
+    items: &'a [String],
+}
+
+impl Args<'_> {
+    /// The value after `name`, if the flag is present and followed by a value.
+    fn value(&self, name: &str) -> Option<String> {
+        let index = self.items.iter().position(|a| a == name)?;
+        self.items.get(index + 1).filter(|v| !v.starts_with("--")).cloned()
+    }
+
+    fn value_or(&self, name: &str, fallback: &str) -> String {
+        self.value(name)
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| fallback.to_string())
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.items.iter().any(|a| a == name)
+    }
+}
+
+fn list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn read_config() -> Result<Config, String> {
+    let text = fs::read_to_string(CONFIG_FILE).map_err(|_| format!("{CONFIG_FILE} not found. Run lexiploy init."))?;
+    config::parse(&text)
+}
+
+/// Reads a JSON file that holds an object; anything else counts as absent.
+fn read_json_object(path: &Path) -> Option<Map<String, Value>> {
+    let text = fs::read_to_string(path).ok()?;
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(map)) => Some(map),
+        _ => None,
+    }
+}
+
+fn file_path(pattern: &str, locale: &str, namespace: &str) -> String {
+    pattern
+        .replacen("{locale}", locale, 1)
+        .replacen("{namespace}", namespace, 1)
+}
+
+fn show(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => "0".into(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn write_text(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn run(argv: &[String]) -> Result<(), String> {
+    let Some((command, rest)) = argv.split_first() else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    let args = Args { items: rest };
+    match command.as_str() {
+        "--version" | "-V" | "version" => {
+            println!("{VERSION}");
+            Ok(())
+        }
+        "--help" | "-h" | "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        "init" => init(&args),
+        "push" | "pull" | "validate" | "publish" | "promote" | "rollback" | "types" | "translate" => {
+            let config = read_config()?;
+            let client = Client::from_env()?;
+            match command.as_str() {
+                "push" => push(&config, &client, &args),
+                "pull" => pull(&config, &client, &args),
+                "validate" => validate(&config, &client),
+                "publish" => publish(&config, &client, &args),
+                "promote" => promote(&config, &client, &args),
+                "rollback" => rollback(&config, &client, &args),
+                "types" => types(&config, &client, &args),
+                _ => translate(&config, &client, &args),
+            }
+        }
+        other => Err(format!("Unknown command: {other}\n\n{USAGE}")),
+    }
+}
+
+fn init(args: &Args) -> Result<(), String> {
+    if Path::new(CONFIG_FILE).exists() {
+        return Err(format!("{CONFIG_FILE} already exists"));
+    }
+    let project = args
+        .value("--project")
+        .filter(|p| !p.is_empty())
+        .ok_or("--project <slug> is required, for example: lexiploy init --project shop --source en --locales en,uk")?;
+    let source = args.value_or("--source", "en");
+    let files = args.value_or("--files", "locales/{locale}/{namespace}.json");
+    let mut locales = list(&args.value_or("--locales", &source));
+    if !locales.contains(&source) {
+        locales.insert(0, source.clone());
+    }
+    write_text(
+        Path::new(CONFIG_FILE),
+        &config::render(&project, &source, &files, &locales),
+    )?;
+    println!("Created {CONFIG_FILE}");
+    Ok(())
+}
+
+fn push(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+    let with_translations = args.flag("--with-translations");
+    let prune = args.flag("--prune");
+    if !config.files.contains("{locale}/") {
+        return Err("The files pattern must contain {locale}/, for example locales/{locale}/{namespace}.json".into());
+    }
+    let root = config
+        .files
+        .split("{locale}")
+        .next()
+        .filter(|r| !r.is_empty())
+        .unwrap_or(".");
+    let mut locales: Vec<String> = fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    if !locales.contains(&config.source_locale) {
+        return Err(format!(
+            "No folder for the source language: {}",
+            file_path(&config.files, &config.source_locale, "")
+        ));
+    }
+    // Source first: it creates the keys and their source strings, translations attach to them.
+    let source = &config.source_locale;
+    locales.sort_by(|x, y| (x != source).cmp(&(y != source)).then_with(|| x.cmp(y)));
+    for locale in &locales {
+        if !with_translations && locale != source {
+            continue;
+        }
+        let sample = PathBuf::from(file_path(&config.files, locale, "placeholder"));
+        let dir = sample
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        let mut files: Vec<String> = entries
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".json"))
+            .collect();
+        files.sort();
+        for file in files {
+            let namespace = file.trim_end_matches(".json");
+            let path = dir.join(&file);
+            let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let document: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            let result = client.post(
+                &format!("/projects/{}/import", config.project),
+                &json!({ "locale": locale, "namespace": namespace, "document": document, "with_translations": with_translations, "prune": prune }),
+                false,
+            )?;
+            let mut line = format!(
+                "{locale}/{namespace}: keys +{}, new strings {}, changed {}, unchanged {}",
+                show(result.get("created")),
+                show(result.get("inserted")),
+                show(result.get("updated")),
+                show(result.get("unchanged")),
+            );
+            if truthy(result.get("skipped_edited")) {
+                line.push_str(&format!(
+                    ", skipped editor changes {}",
+                    show(result.get("skipped_edited"))
+                ));
+            }
+            if truthy(result.get("archived")) {
+                line.push_str(&format!(", archived {}", show(result.get("archived"))));
+            }
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+/// Splits "uk/common.json" into ("uk", "common").
+fn split_name(name: &str) -> (&str, &str) {
+    let (locale, file) = name.split_once('/').unwrap_or((name, ""));
+    let file = file.split('/').next().unwrap_or(file);
+    (locale, file.strip_suffix(".json").unwrap_or(file))
+}
+
+fn pull(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+    let env = args.value_or(
+        "--env",
+        if config.pull_env.is_empty() {
+            "production"
+        } else {
+            &config.pull_env
+        },
+    );
+    let force = args.flag("--force");
+    let data = client.get(&format!("/projects/{}/export?env={}", config.project, encode(&env)))?;
+    let empty = Map::new();
+    let files = data.get("files").and_then(Value::as_object).unwrap_or(&empty);
+    let wanted = |locale: &str| config.pull_locales.is_empty() || config.pull_locales.iter().any(|l| l == locale);
+
+    if let Some(to) = args.value("--to") {
+        // Native formats are generated output: written to --out, never read back by push.
+        if !FORMATS.contains(&to.as_str()) {
+            return Err(format!("--to: {}", FORMATS.join(", ")));
+        }
+        let out = args
+            .value("--out")
+            .ok_or("--out <folder> is required, for example --out app/src/main/res")?;
+        for (name, document) in files {
+            let (locale, namespace) = split_name(name);
+            if !wanted(locale) {
+                continue;
+            }
+            let flat = document.as_object().unwrap_or(&empty);
+            for path in write_format(&to, Path::new(&out), locale, namespace, flat, &config.source_locale)? {
+                println!("{}", path.display());
+            }
+        }
+        return Ok(());
+    }
+
+    let mut held = 0;
+    for (name, document) in files {
+        let (locale, namespace) = split_name(name);
+        if !wanted(locale) {
+            continue;
+        }
+        let document = document.as_object().unwrap_or(&empty);
+        let path = PathBuf::from(file_path(&config.files, locale, namespace));
+        // Keep the order (and nesting) of the file already on disk, or of the source file,
+        // so a pull right after a push changes no lines.
+        let local = read_json_object(&path);
+        let template = local
+            .clone()
+            .or_else(|| read_json_object(Path::new(&file_path(&config.files, &config.source_locale, namespace))));
+        // Keys on disk that the environment lacks are usually unpublished work: do not wipe them silently.
+        let lost: Vec<String> = local
+            .as_ref()
+            .map(|l| {
+                flatten_paths(l)
+                    .into_iter()
+                    .filter(|k| !document.contains_key(k))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !lost.is_empty() && !force {
+            held += 1;
+            eprintln!(
+                "{}: skipped, {} keys exist locally but not in {env} (for example {}).",
+                path.display(),
+                lost.len(),
+                lost.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+            );
+            continue;
+        }
+        let arranged = arrange_like(document, template.as_ref());
+        write_text(&path, &format!("{}\n", pretty(&Value::Object(arranged))))?;
+        println!("{}", path.display());
+    }
+    if held > 0 {
+        return Err(format!(
+            "Files not written: {held}. Push and publish/promote first, or run pull --force to delete these keys locally."
+        ));
+    }
+    Ok(())
+}
+
+fn validate(config: &Config, client: &Client) -> Result<(), String> {
+    let result = client.post(&format!("/projects/{}/validate", config.project), &json!({}), false)?;
+    let text = |v: &Value, k: &str| show(v.get(k));
+    for warning in result.get("warnings").and_then(Value::as_array).into_iter().flatten() {
+        eprintln!(
+            "! {}:{} {}: {}",
+            text(warning, "namespace"),
+            text(warning, "key"),
+            text(warning, "locale"),
+            text(warning, "message")
+        );
+    }
+    if !truthy(result.get("ok")) {
+        eprintln!("{}", text(&result, "message"));
+        for issue in result.get("issues").and_then(Value::as_array).into_iter().flatten() {
+            eprintln!(
+                "- {} {}: {}",
+                text(issue, "key"),
+                text(issue, "locale"),
+                text(issue, "type")
+            );
+        }
+        return Err(String::new());
+    }
+    println!("No variable errors");
+    Ok(())
+}
+
+fn publish(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+    let note = args.value("--note").filter(|n| !n.is_empty());
+    let result = client.post(
+        &format!("/projects/{}/versions", config.project),
+        &json!({ "note": note }),
+        true,
+    )?;
+    let environment = result
+        .get("environment")
+        .filter(|e| truthy(Some(e)))
+        .map(|e| show(Some(e)));
+    println!(
+        "v{} → {}",
+        show(result.get("version")),
+        environment.unwrap_or_else(|| "not deployed".into())
+    );
+    Ok(())
+}
+
+fn promote(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+    let env = args.value("--to").unwrap_or_default();
+    let mut version = args.value("--version").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    if version == 0 {
+        if let Some(from) = args.value("--from") {
+            // --from staging: promote whatever version that environment serves now.
+            let project = client.get(&format!("/projects/{}", config.project))?;
+            version = project
+                .get("environments")
+                .and_then(Value::as_array)
+                .and_then(|list| {
+                    list.iter()
+                        .find(|e| e.get("name").and_then(Value::as_str) == Some(from.as_str()))
+                })
+                .and_then(|e| e.get("version"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if version == 0 {
+                return Err(format!("Environment {from} has no version"));
+            }
+        }
+    }
+    if env.is_empty() || version == 0 {
+        return Err("--to and --version <n> (or --from <environment>) are required".into());
+    }
+    let result = client.post(
+        &format!("/projects/{}/environments/{env}/promote", config.project),
+        &json!({ "version": version }),
+        true,
+    )?;
+    println!("{env} → v{}", show(result.get("version")));
+    Ok(())
+}
+
+fn rollback(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+    let env = args
+        .value("--env")
+        .filter(|e| !e.is_empty())
+        .ok_or("--env is required")?;
+    let result = client.post(
+        &format!("/projects/{}/environments/{env}/rollback", config.project),
+        &json!({}),
+        true,
+    )?;
+    println!("{env} → v{}", show(result.get("version")));
+    Ok(())
+}
+
+fn types(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+    let out = args.value_or("--out", "src/i18n.d.ts");
+    let mut names: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut path = format!("/projects/{}/keys?limit=200", config.project);
+        if let Some(c) = &cursor {
+            path.push_str(&format!("&cursor={}", encode(c)));
+        }
+        let data = client.get(&path)?;
+        for key in data.get("keys").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(name) = key.get("name").and_then(Value::as_str) {
+                if !names.iter().any(|n| n == name) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        cursor = data
+            .get("next_cursor")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(String::from);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let union = if names.is_empty() {
+        "string".to_string()
+    } else {
+        names
+            .iter()
+            .map(|n| Value::String(n.clone()).to_string())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    write_text(Path::new(&out), &format!("export type TranslationKeys = {union};\n"))?;
+    println!("{out}");
+    Ok(())
+}
+
+fn translate(config: &Config, client: &Client, args: &Args) -> Result<(), String> {
+    let locales = list(&args.value("--locales").unwrap_or_default());
+    let scope = if args.flag("--missing") { "missing" } else { "stale" };
+    if locales.is_empty() {
+        return Err("--locales is required, for example --locales de,uk".into());
+    }
+    let body = json!({ "locales": locales, "scope": scope, "quality": "fast" });
+    let estimate = client.post(&format!("/projects/{}/ai/estimate", config.project), &body, false)?;
+    println!(
+        "dry run: {} credits, {} keys",
+        show(estimate.get("credits")),
+        show(estimate.get("keys_total"))
+    );
+    if !args.flag("--yes") {
+        println!("Run again with --yes to spend the credits and write drafts.");
+        return Ok(());
+    }
+    let result = client.post(&format!("/projects/{}/ai/jobs", config.project), &body, true)?;
+    let job = result.get("job").cloned().unwrap_or(Value::Null);
+    println!(
+        "{}: charged {}",
+        show(job.get("status")),
+        show(job.get("credits_charged"))
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helpers() {
+        assert_eq!(split_name("pt-BR/common.json"), ("pt-BR", "common"));
+        assert_eq!(
+            file_path("locales/{locale}/{namespace}.json", "uk", "menu"),
+            "locales/uk/menu.json"
+        );
+        assert_eq!(encode("pre prod/é"), "pre%20prod%2F%C3%A9");
+        let items = vec!["--note".to_string(), "--yes".to_string()];
+        let args = Args { items: &items };
+        assert_eq!(args.value("--note"), None);
+        assert!(args.flag("--yes"));
+    }
+}

@@ -1,0 +1,82 @@
+# Lexiploy CLI
+
+Command line client for [Lexiploy](https://lexiploy.com): push i18next JSON files, translate them,
+publish versions to environments and pull them back, or export Android, iOS, Flutter and gettext files.
+
+One small native binary with no runtime dependencies. MIT licensed.
+
+## Install
+
+| Where | Command |
+|---|---|
+| npm (any OS with Node.js) | `npm install -g lexiploy` or `npx lexiploy <command>` |
+| macOS, Linux | `curl -fsSL https://lexiploy.com/install.sh \| sh` |
+| Windows (PowerShell) | `irm https://lexiploy.com/install.ps1 \| iex` |
+| Homebrew | `brew install lexiploy-dev/tap/lexiploy` |
+| Scoop | `scoop bucket add lexiploy https://github.com/lexiploy-dev/scoop-bucket` then `scoop install lexiploy` |
+| Docker | `docker run --rm -v "$PWD:/work" -e LEXIPLOY_TOKEN ghcr.io/lexiploy-dev/cli push` |
+| GitHub Actions | `uses: lexiploy-dev/setup@v1` |
+| Debian, Ubuntu, Fedora, Alpine | `.deb`, `.rpm` and `.apk` files on the [releases page](https://github.com/lexiploy-dev/cli/releases) |
+| From source | `cargo install --git https://github.com/lexiploy-dev/cli` |
+
+Every release lists SHA-256 checksums in `SHA256SUMS`; the install scripts verify them.
+
+## Quick start
+
+```sh
+export LEXIPLOY_TOKEN=...          # Integrations page of your project at lexiploy.com
+lexiploy init --project shop --source en --locales en,de,uk
+lexiploy push                      # send the source language
+lexiploy translate --locales de,uk --missing --yes
+lexiploy publish --note "first release"
+lexiploy pull                      # write locales/<locale>/<namespace>.json
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `init --project <slug> [--source en] [--locales en,uk] [--files <pattern>]` | Creates `lexiploy.yml`. |
+| `push [--with-translations] [--prune]` | Uploads the source language files, optionally with existing translations; `--prune` archives keys that are gone. |
+| `pull [--env production] [--force]` | Writes the files of an environment, keeping the key order and nesting of the files on disk. Refuses to drop local keys the environment lacks unless `--force`. |
+| `pull --to android\|ios\|arb\|po --out <dir>` | Exports native files: Android `strings.xml`, iOS `.strings` and `.stringsdict`, Flutter `.arb`, gettext `.po`. |
+| `validate` | Checks variables in translations; exits with 1 on errors. |
+| `publish [--note <text>]` | Creates a version and deploys it to the default environment. |
+| `promote --to <env> (--version <n> \| --from <env>)` | Moves a version to another environment. |
+| `rollback --env <env>` | Returns an environment to its previous version. |
+| `types [--out src/i18n.d.ts]` | Writes a TypeScript union of all keys. |
+| `translate --locales de,uk [--missing] [--yes]` | Estimates AI translation credits; `--yes` runs it and writes drafts. |
+| `version` | Prints the version. |
+
+## Configuration
+
+`lexiploy.yml` in the project root:
+
+```yaml
+project: shop
+format: i18next
+source_locale: en
+files: locales/{locale}/{namespace}.json
+pull:
+  env: production
+  locales: [en, de, uk]
+```
+
+Environment variables: `LEXIPLOY_TOKEN` (required for API commands), `LEXIPLOY_API` (default
+`https://lexiploy.com/api/v1`). HTTPS uses the operating system's certificate store, and `HTTPS_PROXY` is honoured.
+
+Full guide: https://lexiploy.com/integrate.md
+
+## Development
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+Releases: bump `version` in `Cargo.toml`, commit, tag `vX.Y.Z` and push the tag. The release workflow builds
+the binaries, Linux packages, the npm package and the Docker image, and updates Homebrew and Scoop.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
