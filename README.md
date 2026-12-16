@@ -9,6 +9,7 @@ One small native binary with no runtime dependencies. MIT licensed.
 
 | Where | Command |
 |---|---|
+| npm (any OS with Node.js) | `npm install -g lexiploy` or `npx lexiploy <command>` |
 | macOS, Linux | `curl -fsSL https://lexiploy.com/install.sh \| sh` |
 | Windows (PowerShell) | `irm https://lexiploy.com/install.ps1 \| iex` |
 | Homebrew | `brew install lexiploy-dev/tap/lexiploy` |
@@ -19,7 +20,7 @@ One small native binary with no runtime dependencies. MIT licensed.
 | Python | wheels (`.whl`) on the [releases page](https://github.com/lexiploy-dev/cli/releases): `pip install <wheel URL>` |
 | From source | `cargo install --git https://github.com/lexiploy-dev/cli` |
 
-Coming soon: `npm install -g lexiploy`, `pip install lexiploy`, the AUR package `lexiploy-bin` and `winget install Lexiploy.CLI`.
+Coming soon: `pip install lexiploy`, the AUR package `lexiploy-bin` and `winget install Lexiploy.CLI`.
 
 Every release lists SHA-256 checksums in `SHA256SUMS`; the install scripts verify them.
 
