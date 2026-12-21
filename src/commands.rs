@@ -12,6 +12,7 @@ use crate::arrange::{arrange_like, flatten_paths};
 use crate::config::{self, Config};
 use crate::formats::{FORMATS, write_format};
 use crate::json::pretty;
+use crate::sources::{self, Kind, XliffVersion};
 
 const CONFIG_FILE: &str = "lexiploy.yml";
 
@@ -37,6 +38,7 @@ pub const USAGE: &str = "Usage: lexiploy <command> [options]
 
 Commands:
   init --project <slug> [--source en] [--locales en,uk] [--files <pattern>]
+                      (pattern ends in .json, .yml/.yaml or .xlf/.xliff)
   push [--with-translations] [--prune]
   pull [--env production] [--force] [--to android|ios|arb|po --out <dir>]
   validate
@@ -226,6 +228,8 @@ fn init(io: &mut Io, args: &Args) -> Result<(), String> {
 fn push(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let with_translations = args.flag("--with-translations");
     let prune = args.flag("--prune");
+    let kind = sources::kind(&config.files)?;
+    let suffix = sources::suffix(&config.files).to_string();
     if !config.files.contains("{locale}/") {
         return Err("The files pattern must contain {locale}/, for example locales/{locale}/{namespace}.json".into());
     }
@@ -266,14 +270,17 @@ fn push(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         let mut files: Vec<String> = entries
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".json"))
+            .filter(|name| {
+                name.len() > suffix.len() && name.to_ascii_lowercase().ends_with(&suffix.to_ascii_lowercase())
+            })
             .collect();
         files.sort();
         for file in files {
-            let namespace = file.trim_end_matches(".json");
+            let namespace = &file[..file.len() - suffix.len()];
             let path = dir.join(&file);
             let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let document: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            let document =
+                read_document(kind, &text, locale, locale == source).map_err(|e| format!("{}: {e}", path.display()))?;
             let result = client.post(
                 &format!("/projects/{}/import", config.project),
                 &json!({ "locale": locale, "namespace": namespace, "document": document, "with_translations": with_translations, "prune": prune }),
@@ -352,6 +359,7 @@ fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         return Ok(());
     }
 
+    let kind = sources::kind(&config.files)?;
     let mut held = 0;
     for (name, document) in files {
         let Some((locale, namespace)) = split_name(name) else {
@@ -363,6 +371,26 @@ fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         }
         let document = document.as_object().unwrap_or(&empty);
         let path = PathBuf::from(file_path(&config.files, locale, namespace));
+        if kind != Kind::Json {
+            let source_doc = files
+                .get(&format!("{}/{namespace}.json", config.source_locale))
+                .and_then(Value::as_object)
+                .unwrap_or(&empty);
+            match write_other(kind, config, &path, locale, namespace, document, source_doc, force)? {
+                Some(lost) => {
+                    held += 1;
+                    warn!(
+                        io,
+                        "{}: skipped, {} keys exist locally but not in {env} (for example {}).",
+                        path.display(),
+                        lost.len(),
+                        lost.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+                    );
+                }
+                None => say!(io, "{}", path.display()),
+            }
+            continue;
+        }
         // Keep the order (and nesting) of the file already on disk, or of the source file,
         // so a pull right after a push changes no lines.
         let local = read_json_object(&path);
@@ -400,6 +428,107 @@ fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         ));
     }
     Ok(())
+}
+
+/// The strings of one project file as the JSON document the server imports.
+fn read_document(kind: Kind, text: &str, locale: &str, is_source: bool) -> Result<Value, String> {
+    match kind {
+        Kind::Json => serde_json::from_str(text).map_err(|e| e.to_string()),
+        Kind::Yaml => Ok(Value::Object(sources::read_yaml(text, locale)?.map)),
+        Kind::Xliff => Ok(Value::Object(sources::xliff_strings(
+            &sources::read_xliff(text)?,
+            is_source,
+        ))),
+    }
+}
+
+/// Writes a pulled YAML or XLIFF file, keeping the layout of the file already on disk.
+/// Returns the keys that would be lost (and writes nothing) unless `force` is set.
+#[allow(clippy::too_many_arguments)]
+fn write_other(
+    kind: Kind,
+    config: &Config,
+    path: &Path,
+    locale: &str,
+    namespace: &str,
+    document: &Map<String, Value>,
+    source_doc: &Map<String, Value>,
+    force: bool,
+) -> Result<Option<Vec<String>>, String> {
+    let is_source = locale == config.source_locale;
+    let local_text = fs::read_to_string(path).ok();
+    let source_path = file_path(&config.files, &config.source_locale, namespace);
+    let lost = |local: &Map<String, Value>| -> Vec<String> {
+        flatten_paths(local)
+            .into_iter()
+            .filter(|k| !document.contains_key(k))
+            .collect()
+    };
+    match kind {
+        Kind::Json => unreachable!("JSON files are written by pull itself"),
+        Kind::Yaml => {
+            let local = local_text.as_deref().and_then(|t| sources::read_yaml(t, locale).ok());
+            let source_file = fs::read_to_string(&source_path)
+                .ok()
+                .and_then(|t| sources::read_yaml(&t, &config.source_locale).ok());
+            if let Some(local) = &local {
+                let missing = lost(&local.map);
+                if !missing.is_empty() && !force {
+                    return Ok(Some(missing));
+                }
+            }
+            let wrapped = local
+                .as_ref()
+                .or(source_file.as_ref())
+                .map(|d| d.wrapped)
+                .unwrap_or(false);
+            let template = local.as_ref().or(source_file.as_ref()).map(|d| &d.map);
+            let arranged = arrange_like(document, template);
+            write_text(path, &sources::write_yaml(&arranged, locale, wrapped))?;
+        }
+        Kind::Xliff => {
+            let local = local_text.as_deref().and_then(|t| sources::read_xliff(t).ok());
+            let source_file = fs::read_to_string(&source_path)
+                .ok()
+                .and_then(|t| sources::read_xliff(&t).ok());
+            if let Some(local) = &local {
+                let missing = lost(&sources::xliff_strings(local, is_source));
+                if !missing.is_empty() && !force {
+                    return Ok(Some(missing));
+                }
+            }
+            let layout = local.as_ref().or(source_file.as_ref());
+            let version = layout.map(|d| d.version).unwrap_or(XliffVersion::V1);
+            // Key order: the file on disk, then new source keys, then anything else.
+            let mut order: Vec<String> = layout
+                .map(|d| d.units.iter().map(|u| u.id.clone()).collect())
+                .unwrap_or_default();
+            order.retain(|k| source_doc.contains_key(k) || document.contains_key(k));
+            for key in source_doc.keys().chain(document.keys()) {
+                if !order.contains(key) {
+                    order.push(key.clone());
+                }
+            }
+            let (source, target) = if is_source {
+                (document, None)
+            } else {
+                (source_doc, Some(document))
+            };
+            write_text(
+                path,
+                &sources::write_xliff(
+                    version,
+                    namespace,
+                    &config.source_locale,
+                    locale,
+                    &order,
+                    source,
+                    target,
+                ),
+            )?;
+        }
+    }
+    Ok(None)
 }
 
 fn validate(io: &mut Io, config: &Config, client: &Client) -> Result<(), String> {

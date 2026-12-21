@@ -1,6 +1,6 @@
 # Lexiploy CLI
 
-Command line client for [Lexiploy](https://lexiploy.com): push i18next JSON files, translate them,
+Command line client for [Lexiploy](https://lexiploy.com): push i18next JSON, YAML or XLIFF files, translate them,
 publish versions to environments and pull them back, or export Android, iOS, Flutter and gettext files.
 
 One small native binary with no runtime dependencies. MIT licensed.
@@ -94,6 +94,20 @@ pull:
   env: production
   locales: [en, de, uk]
 ```
+
+### File formats
+
+The extension in `files` sets the format of your project files; `push` reads them and `pull` writes them back
+in the same format, keeping the key order of the file on disk.
+
+| Extension | Format | Notes |
+|---|---|---|
+| `.json` | i18next JSON | Flat or nested keys, plural suffixes (`_one`, `_other`), `{{variables}}`. |
+| `.yml`, `.yaml` | YAML | Nested keys. A file wrapped in its locale (`en:` at the top, as in Rails) stays wrapped. |
+| `.xlf`, `.xliff` | XLIFF 1.2 or 2.0 | Unit `id` is the key. The source language file gives `<source>`, the other languages give `<target>`; units without a target are not sent. Inline placeholders such as `<x id="0"/>` are kept. `pull` writes the version the file already uses (1.2 for new files). |
+
+For example `files: config/locales/{locale}/{namespace}.yml` or `files: i18n/{locale}/{namespace}.xlf`.
+Variables are checked in the i18next form `{{name}}`; other forms (`%{name}`) are stored and returned as text.
 
 Environment variables: `LEXIPLOY_TOKEN` (required for API commands), `LEXIPLOY_API` (default
 `https://lexiploy.com/api/v1`). HTTPS uses the operating system's certificate store, and `HTTPS_PROXY` is honoured.

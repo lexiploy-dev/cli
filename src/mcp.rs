@@ -75,7 +75,7 @@ fn tools() -> Vec<Tool> {
                         "project": { "type": "string", "description": "Project slug in Lexiploy, for example shop" },
                         "source": { "type": "string", "description": "Source locale, default en" },
                         "locales": { "type": "array", "items": { "type": "string" }, "description": "Locales to pull, for example [\"en\", \"de\"]" },
-                        "files": { "type": "string", "description": "File pattern, default locales/{locale}/{namespace}.json" }
+                        "files": { "type": "string", "description": "File pattern, default locales/{locale}/{namespace}.json. The extension sets the format: .json (i18next), .yml/.yaml or .xlf/.xliff" }
                     },
                     "required": ["project"]
                 })

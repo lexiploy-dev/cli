@@ -1,6 +1,6 @@
 [package]
 name = "lexiploy"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Lexiploy CLI: push, publish and pull i18next translations"
@@ -17,6 +17,7 @@ regex-lite = "0.1.9"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls", "platform-verifier"] }
 uuid = { version = "1.29.3", features = ["v4"] }
+yaml-rust2 = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.27.0"
