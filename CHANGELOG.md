@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (not released yet)
+## 0.7.0 (2026-12-25)
 
 **Security fix.**
 
