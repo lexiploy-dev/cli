@@ -20,7 +20,7 @@ One small native binary with no runtime dependencies. MIT licensed.
 | Python | wheels (`.whl`) on the [releases page](https://github.com/lexiploy-dev/cli/releases): `pip install <wheel URL>` |
 | From source | `cargo install --git https://github.com/lexiploy-dev/cli` |
 
-Coming soon: `pip install lexiploy`, the AUR package `lexiploy-bin` and `winget install Lexiploy.CLI`.
+These are the only official channels. Lexiploy is not on PyPI, the AUR or winget: a package with this name there is not ours.
 
 Every release lists SHA-256 checksums in `SHA256SUMS`; the install scripts verify them.
 
