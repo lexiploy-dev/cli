@@ -134,7 +134,42 @@ fn encode(value: &str) -> String {
     out
 }
 
-fn write_text(path: &Path, text: &str) -> Result<(), String> {
+/// Output paths may come from an AI agent (`out`) or from a cloned repository (`files`), so they must
+/// stay inside the project folder: no absolute paths, drive letters or `..`, with either separator.
+fn inside_project(option: &str, value: &str) -> Result<(), String> {
+    // A colon anywhere: "{locale}:x" becomes a drive path on Windows once the locale is filled in.
+    if value.contains(':') || value.starts_with(['/', '\\']) || value.split(['/', '\\']).any(|part| part == "..") {
+        return Err(format!(
+            "{option} must be a relative path inside the project folder, without \"..\": {value}. \
+             To write elsewhere, run lexiploy from a parent folder that holds {CONFIG_FILE}."
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a path that leaves the project folder through a symbolic link, dangling ones included.
+fn no_link_outside(path: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let root = Path::new(".").canonicalize().map_err(fail)?;
+    // The deepest part of the path that exists decides where the rest would be created.
+    for part in root.join(path).ancestors() {
+        if fs::symlink_metadata(part).is_err() {
+            continue;
+        }
+        return match part.canonicalize() {
+            Ok(real) if real.starts_with(&root) => Ok(()),
+            _ => Err(format!(
+                "{}: a symbolic link leads outside the project folder",
+                path.display()
+            )),
+        };
+    }
+    Ok(())
+}
+
+/// The only place that writes files: creates the folders and writes `text` inside the project.
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), String> {
+    no_link_outside(path)?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -205,6 +240,7 @@ fn init(io: &mut Io, args: &Args) -> Result<(), String> {
     }
     let source = args.value_or("--source", "en");
     let files = args.value_or("--files", "locales/{locale}/{namespace}.json");
+    inside_project("--files", &files)?;
     let mut locales = list(&args.value_or("--locales", &source));
     if !locales.contains(&source) {
         locales.insert(0, source.clone());
@@ -228,6 +264,7 @@ fn init(io: &mut Io, args: &Args) -> Result<(), String> {
 fn push(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let with_translations = args.flag("--with-translations");
     let prune = args.flag("--prune");
+    inside_project(&format!("files in {CONFIG_FILE}"), &config.files)?;
     let kind = sources::kind(&config.files)?;
     let suffix = sources::suffix(&config.files).to_string();
     if !config.files.contains("{locale}/") {
@@ -330,6 +367,9 @@ fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         },
     );
     let force = args.flag("--force");
+    if let Some(out) = args.value("--out") {
+        inside_project("--out", &out)?;
+    }
     let data = client.get(&format!("/projects/{}/export?env={}", config.project, encode(&env)))?;
     let empty = Map::new();
     let files = data.get("files").and_then(Value::as_object).unwrap_or(&empty);
@@ -359,6 +399,7 @@ fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         return Ok(());
     }
 
+    inside_project(&format!("files in {CONFIG_FILE}"), &config.files)?;
     let kind = sources::kind(&config.files)?;
     let mut held = 0;
     for (name, document) in files {
@@ -637,6 +678,10 @@ fn rollback(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Resul
 
 fn types(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let out = args.value_or("--out", "src/i18n.d.ts");
+    inside_project("--out", &out)?;
+    if !out.ends_with(".ts") {
+        return Err(format!("--out must be a .ts or .d.ts file: {out}"));
+    }
     let mut names: Vec<String> = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
@@ -729,6 +774,27 @@ mod tests {
         );
         assert_eq!(encode("pre prod/é"), "pre%20prod%2F%C3%A9");
         assert!(!safe_segment("../projects") && !safe_segment("prod/x") && safe_segment("pre-prod"));
+        for good in [
+            "src/i18n.d.ts",
+            "./out",
+            "app/src/main/res",
+            "a..b/c",
+            "locales/{locale}/{namespace}.json",
+        ] {
+            assert!(inside_project("--out", good).is_ok(), "{good}");
+        }
+        for bad in [
+            "/tmp/x",
+            "../x",
+            "a/../../x",
+            "a/..",
+            "..\\x",
+            "\\\\host\\x",
+            "C:\\x",
+            "C:x",
+        ] {
+            assert!(inside_project("--out", bad).is_err(), "{bad}");
+        }
         let items = vec!["--note".to_string(), "--yes".to_string()];
         let args = Args { items: &items };
         assert_eq!(args.value("--note"), None);

@@ -20,7 +20,7 @@ One small native binary with no runtime dependencies. MIT licensed.
 | Python | wheels (`.whl`) on the [releases page](https://github.com/lexiploy-dev/cli/releases): `pip install <wheel URL>` |
 | From source | `cargo install --git https://github.com/lexiploy-dev/cli` |
 
-Coming soon: `pip install lexiploy`, the AUR package `lexiploy-bin` and `winget install Lexiploy.CLI`.
+These are the only official channels. Lexiploy is not on PyPI, the AUR or winget: a package with this name there is not ours.
 
 Every release lists SHA-256 checksums in `SHA256SUMS`; the install scripts verify them.
 
@@ -51,6 +51,9 @@ lexiploy pull                      # write locales/<locale>/<namespace>.json
 | `translate --locales de,uk [--missing] [--yes]` | Estimates AI translation credits; `--yes` runs it and writes drafts. |
 | `mcp` | Runs a Model Context Protocol server on stdio, so AI agents can use these commands as tools. |
 | `version` | Prints the version. |
+
+`--out` and the `files` pattern must stay inside the project folder: absolute paths and `..` are refused, and `types`
+writes only `.ts` files. To write to a sibling folder, keep `lexiploy.yml` in the common parent folder and run there.
 
 ## AI agents (MCP)
 
