@@ -158,6 +158,12 @@ fn refuses_a_files_pattern_outside_the_project() {
             assert!(String::from_utf8_lossy(&output.stderr).contains("inside the project folder"));
         }
         assert_eq!(project.written(), Vec::<String>::new());
+        // Commands that do not use the pattern keep working.
+        assert!(project.run(&["types"]).status.success(), "types {files}");
+        assert!(
+            project.run(&["pull", "--to", "po", "--out", "out"]).status.success(),
+            "pull --to {files}"
+        );
     }
 }
 

@@ -209,7 +209,6 @@ pub fn run_with(argv: &[String], io: &mut Io) -> Result<(), String> {
         "mcp" => crate::mcp::serve(),
         "push" | "pull" | "validate" | "publish" | "promote" | "rollback" | "types" | "translate" => {
             let config = read_config()?;
-            inside_project(&format!("files in {CONFIG_FILE}"), &config.files)?;
             let client = Client::from_env()?;
             match command.as_str() {
                 "push" => push(io, &config, &client, &args),
@@ -265,6 +264,7 @@ fn init(io: &mut Io, args: &Args) -> Result<(), String> {
 fn push(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let with_translations = args.flag("--with-translations");
     let prune = args.flag("--prune");
+    inside_project(&format!("files in {CONFIG_FILE}"), &config.files)?;
     let kind = sources::kind(&config.files)?;
     let suffix = sources::suffix(&config.files).to_string();
     if !config.files.contains("{locale}/") {
@@ -399,6 +399,7 @@ fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         return Ok(());
     }
 
+    inside_project(&format!("files in {CONFIG_FILE}"), &config.files)?;
     let kind = sources::kind(&config.files)?;
     let mut held = 0;
     for (name, document) in files {
