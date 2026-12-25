@@ -52,6 +52,9 @@ lexiploy pull                      # write locales/<locale>/<namespace>.json
 | `mcp` | Runs a Model Context Protocol server on stdio, so AI agents can use these commands as tools. |
 | `version` | Prints the version. |
 
+`--out` and the `files` pattern must stay inside the project folder: absolute paths and `..` are refused, and `types`
+writes only `.ts` files. To write to a sibling folder, keep `lexiploy.yml` in the common parent folder and run there.
+
 ## AI agents (MCP)
 
 `lexiploy mcp` exposes the commands as MCP tools (`lexiploy_push`, `lexiploy_pull`, `lexiploy_validate`,

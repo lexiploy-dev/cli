@@ -134,6 +134,19 @@ fn encode(value: &str) -> String {
     out
 }
 
+/// Output paths may come from an AI agent (`out`) or from a cloned repository (`files`), so they must
+/// stay inside the project folder: no absolute paths, drive letters or `..`, with either separator.
+fn inside_project(option: &str, value: &str) -> Result<(), String> {
+    let drive = value.as_bytes().get(1) == Some(&b':');
+    if drive || value.starts_with(['/', '\\']) || value.split(['/', '\\']).any(|part| part == "..") {
+        return Err(format!(
+            "{option} must be a relative path inside the project folder, without \"..\": {value}. \
+             To write elsewhere, run lexiploy from a parent folder that holds {CONFIG_FILE}."
+        ));
+    }
+    Ok(())
+}
+
 fn write_text(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -174,6 +187,7 @@ pub fn run_with(argv: &[String], io: &mut Io) -> Result<(), String> {
         "mcp" => crate::mcp::serve(),
         "push" | "pull" | "validate" | "publish" | "promote" | "rollback" | "types" | "translate" => {
             let config = read_config()?;
+            inside_project(&format!("files in {CONFIG_FILE}"), &config.files)?;
             let client = Client::from_env()?;
             match command.as_str() {
                 "push" => push(io, &config, &client, &args),
@@ -205,6 +219,7 @@ fn init(io: &mut Io, args: &Args) -> Result<(), String> {
     }
     let source = args.value_or("--source", "en");
     let files = args.value_or("--files", "locales/{locale}/{namespace}.json");
+    inside_project("--files", &files)?;
     let mut locales = list(&args.value_or("--locales", &source));
     if !locales.contains(&source) {
         locales.insert(0, source.clone());
@@ -330,6 +345,9 @@ fn pull(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<()
         },
     );
     let force = args.flag("--force");
+    if let Some(out) = args.value("--out") {
+        inside_project("--out", &out)?;
+    }
     let data = client.get(&format!("/projects/{}/export?env={}", config.project, encode(&env)))?;
     let empty = Map::new();
     let files = data.get("files").and_then(Value::as_object).unwrap_or(&empty);
@@ -637,6 +655,10 @@ fn rollback(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Resul
 
 fn types(io: &mut Io, config: &Config, client: &Client, args: &Args) -> Result<(), String> {
     let out = args.value_or("--out", "src/i18n.d.ts");
+    inside_project("--out", &out)?;
+    if !out.ends_with(".ts") {
+        return Err(format!("--out must be a .ts or .d.ts file: {out}"));
+    }
     let mut names: Vec<String> = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
@@ -729,6 +751,27 @@ mod tests {
         );
         assert_eq!(encode("pre prod/é"), "pre%20prod%2F%C3%A9");
         assert!(!safe_segment("../projects") && !safe_segment("prod/x") && safe_segment("pre-prod"));
+        for good in [
+            "src/i18n.d.ts",
+            "./out",
+            "app/src/main/res",
+            "a..b/c",
+            "locales/{locale}/{namespace}.json",
+        ] {
+            assert!(inside_project("--out", good).is_ok(), "{good}");
+        }
+        for bad in [
+            "/tmp/x",
+            "../x",
+            "a/../../x",
+            "a/..",
+            "..\\x",
+            "\\\\host\\x",
+            "C:\\x",
+            "C:x",
+        ] {
+            assert!(inside_project("--out", bad).is_err(), "{bad}");
+        }
         let items = vec!["--note".to_string(), "--yes".to_string()];
         let args = Args { items: &items };
         assert_eq!(args.value("--note"), None);

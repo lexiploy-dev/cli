@@ -121,7 +121,7 @@ fn tools() -> Vec<Tool> {
                         "env": { "type": "string", "description": "Environment, default from lexiploy.yml (production)" },
                         "force": { "type": "boolean", "description": "Overwrite even when local keys would be lost" },
                         "to": { "type": "string", "enum": ["android", "ios", "arb", "po"], "description": "Native format to export" },
-                        "out": { "type": "string", "description": "Output folder for the native format" }
+                        "out": { "type": "string", "description": "Output folder for the native format, relative to the project folder" }
                     }
                 })
             },
@@ -154,7 +154,7 @@ fn tools() -> Vec<Tool> {
                 })
             },
             read_only: false,
-            destructive: false,
+            destructive: true,
             argv: |a| {
                 let mut argv = vec!["publish".to_string()];
                 push_value(&mut argv, a, "note", "--note");
@@ -204,11 +204,11 @@ fn tools() -> Vec<Tool> {
             schema: || {
                 json!({
                     "type": "object",
-                    "properties": { "out": { "type": "string", "description": "Output file, default src/i18n.d.ts" } }
+                    "properties": { "out": { "type": "string", "description": "Output .ts file inside the project folder, default src/i18n.d.ts. An existing file is overwritten" } }
                 })
             },
             read_only: false,
-            destructive: false,
+            destructive: true,
             argv: |a| {
                 let mut argv = vec!["types".to_string()];
                 push_value(&mut argv, a, "out", "--out");
@@ -383,6 +383,12 @@ mod tests {
     fn lists_tools_and_maps_arguments() {
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
         assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 9);
+        for tool in list["result"]["tools"].as_array().unwrap() {
+            let writes_over = ["pull", "publish", "promote", "rollback", "types"]
+                .iter()
+                .any(|name| tool["name"] == format!("lexiploy_{name}"));
+            assert_eq!(tool["annotations"]["destructiveHint"], writes_over, "{}", tool["name"]);
+        }
         let promote = tools().into_iter().find(|t| t.name == "lexiploy_promote").unwrap();
         assert_eq!(
             (promote.argv)(&json!({ "to": "production", "from": "staging" })).unwrap(),
