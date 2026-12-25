@@ -2,7 +2,6 @@
 //! Used by `lexiploy pull --to <format> --out <dir>`. Lexiploy stays the source of truth:
 //! these files are generated, do not edit them by hand.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -434,10 +433,7 @@ pub fn write_format(
 ) -> Result<Vec<PathBuf>, String> {
     let mut written = Vec::new();
     let mut put = |path: PathBuf, text: &str| -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::commands::write_text(&path, text)?;
         written.push(path);
         Ok(())
     };

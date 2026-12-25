@@ -137,8 +137,8 @@ fn encode(value: &str) -> String {
 /// Output paths may come from an AI agent (`out`) or from a cloned repository (`files`), so they must
 /// stay inside the project folder: no absolute paths, drive letters or `..`, with either separator.
 fn inside_project(option: &str, value: &str) -> Result<(), String> {
-    let drive = value.as_bytes().get(1) == Some(&b':');
-    if drive || value.starts_with(['/', '\\']) || value.split(['/', '\\']).any(|part| part == "..") {
+    // A colon anywhere: "{locale}:x" becomes a drive path on Windows once the locale is filled in.
+    if value.contains(':') || value.starts_with(['/', '\\']) || value.split(['/', '\\']).any(|part| part == "..") {
         return Err(format!(
             "{option} must be a relative path inside the project folder, without \"..\": {value}. \
              To write elsewhere, run lexiploy from a parent folder that holds {CONFIG_FILE}."
@@ -147,7 +147,29 @@ fn inside_project(option: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn write_text(path: &Path, text: &str) -> Result<(), String> {
+/// Refuses a path that leaves the project folder through a symbolic link, dangling ones included.
+fn no_link_outside(path: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let root = Path::new(".").canonicalize().map_err(fail)?;
+    // The deepest part of the path that exists decides where the rest would be created.
+    for part in root.join(path).ancestors() {
+        if fs::symlink_metadata(part).is_err() {
+            continue;
+        }
+        return match part.canonicalize() {
+            Ok(real) if real.starts_with(&root) => Ok(()),
+            _ => Err(format!(
+                "{}: a symbolic link leads outside the project folder",
+                path.display()
+            )),
+        };
+    }
+    Ok(())
+}
+
+/// The only place that writes files: creates the folders and writes `text` inside the project.
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), String> {
+    no_link_outside(path)?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }

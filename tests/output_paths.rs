@@ -169,3 +169,39 @@ fn ordinary_paths_still_work() {
     assert!(project.run(&["pull", "--to", "po", "--out", "out"]).status.success());
     assert!(project.dir().join("out/en/LC_MESSAGES/common.po").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn does_not_write_through_links_that_leave_the_project() {
+    use std::os::unix::fs::symlink;
+    let project = Project::new(FILES);
+    let outside = project.root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("rc.ts"), "keep").unwrap();
+    symlink(&outside, project.dir().join("locales")).unwrap();
+    symlink(&outside, project.dir().join("out")).unwrap();
+    symlink(outside.join("rc.ts"), project.dir().join("file.ts")).unwrap();
+    symlink(outside.join("new.ts"), project.dir().join("dangling.ts")).unwrap();
+    for args in [
+        &["pull"][..],
+        &["pull", "--to", "po", "--out", "out"],
+        &["types", "--out", "out/x.ts"],
+        &["types", "--out", "file.ts"],
+        &["types", "--out", "dangling.ts"],
+    ] {
+        let output = project.run(args);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("symbolic link"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(outside.join("rc.ts")).unwrap(), "keep");
+
+    // A link that stays inside the project is fine.
+    fs::create_dir(project.dir().join("real")).unwrap();
+    symlink(project.dir().join("real"), project.dir().join("inner")).unwrap();
+    assert!(project.run(&["types", "--out", "inner/x.ts"]).status.success());
+    assert!(project.dir().join("real/x.ts").exists());
+}
